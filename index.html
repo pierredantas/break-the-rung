@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Break the rung</title>
+<meta name="claude:search" content="A ladder logic puzzle about formal verification of PLC programs. Set the inputs, run scan cycles, and try to violate a safety property, or claim that it holds. A small model checker shows the shortest counterexample.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* layout: HUD with level tiles, machine scene, ladder, switch deck, scan tape, result card */
+:root{--bg:#e7ecf1;--panel:#fff;--ink:#17222e;--muted:#56677a;--line:#c3ced9;--live:#b86e00;--bad:#b3261e;--good:#1d7a4c;
+--display:'Barlow Semi Condensed',sans-serif;--body:'IBM Plex Sans',sans-serif;--mono:'IBM Plex Mono',monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1319;--panel:#18222d;--ink:#e6edf3;--muted:#93a4b5;--line:#2c3a49;--live:#ffb53d;--bad:#ff7b72;--good:#5fd39a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1319;--panel:#18222d;--ink:#e6edf3;--muted:#93a4b5;--line:#2c3a49;--live:#ffb53d;--bad:#ff7b72;--good:#5fd39a;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--body)}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:8px}
+h1{font:700 40px/1 var(--display);margin:0}h2{font:600 26px var(--display);margin:0}
+p{margin:6px 0}.muted{color:var(--muted);font-size:14px}a{color:inherit}
+#total{font:600 22px var(--mono);color:var(--live)}
+#picker{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+button{font:600 15px var(--body);border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;padding:10px 14px}
+button:focus-visible{outline:3px solid var(--live);outline-offset:2px}
+.tile{text-align:left;font-size:13px}.tile b{display:block;font:700 18px var(--display)}.tile span{color:var(--live);letter-spacing:2px}
+.tile[aria-pressed="true"]{border-color:var(--live);box-shadow:inset 0 -4px 0 var(--live)}
+.card{background:var(--panel);border:1.5px solid var(--line);border-radius:14px;padding:14px;margin-top:10px}
+.prop{font:600 15px var(--mono)}
+#stage{display:grid;grid-template-columns:190px 1fr;gap:12px;align-items:center}
+@media (max-width:560px){#stage{grid-template-columns:1fr}#scene{max-width:220px;margin:auto}h1{font-size:34px}}
+svg{display:block;width:100%;height:auto}svg text{font:13px var(--mono);fill:var(--ink);text-anchor:middle}
+#ladder{min-width:500px}.scroll{overflow-x:auto}
+svg line,svg circle,svg path,svg rect{stroke:var(--ink);stroke-width:2.5;fill:none}
+svg .on{stroke:var(--live);stroke-width:4}svg line.on{stroke-dasharray:9 3;animation:flow .6s linear infinite}
+svg circle.lit{fill:var(--live);stroke:var(--live)}
+@keyframes flow{to{stroke-dashoffset:-12}}
+.rotor{transform-origin:100px 80px}.spin .rotor{animation:turn .7s linear infinite}.spin.rev .rotor{animation-direction:reverse}
+@keyframes turn{to{transform:rotate(360deg)}}
+.door{transition:transform .25s}
+.alarm{animation:shake .4s 2;border-color:var(--bad)}@keyframes shake{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+.won{border-color:var(--good)}
+.stamp{display:inline-block;font:700 24px var(--display);letter-spacing:3px;border:4px double currentColor;border-radius:8px;padding:4px 14px;transform:rotate(-4deg);color:var(--bad);animation:slam .3s ease-out}
+.won .stamp{color:var(--good)}@keyframes slam{from{transform:scale(2.2) rotate(-4deg);opacity:0}}
+.tap{cursor:pointer}svg .tap rect.hit{stroke:none;fill:transparent}svg .tap:hover rect.hit,svg .tap:focus-visible rect.hit{stroke:var(--live);stroke-width:1.5}.tap:focus{outline:none}
+#breaks:disabled,#holds:disabled{opacity:.5}
+.btn{font:600 15px var(--body);border-radius:10px;border:1.5px solid var(--line);padding:10px 14px;text-decoration:none}
+.tile:disabled{opacity:.5;cursor:not-allowed}
+#deck{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.sw{display:flex;align-items:center;gap:10px;font:600 14px var(--mono)}
+.sw i{width:40px;height:22px;border-radius:11px;background:var(--line);position:relative}
+.sw i::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:var(--panel);top:2px;left:2px;transition:left .15s}
+.sw[aria-pressed="true"]{border-color:var(--live)}.sw[aria-pressed="true"] i{background:var(--live)}.sw[aria-pressed="true"] i::after{left:20px}
+#plc{font:600 13px var(--mono)}.led{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--good);margin-right:8px;animation:blink 1s steps(2) infinite}@keyframes blink{to{opacity:.3}}
+#tape{display:flex;gap:6px;overflow-x:auto;min-height:44px;align-items:center;font:13px var(--mono)}
+.chip{flex:none;border:1.5px solid var(--line);border-radius:8px;padding:4px 10px;text-align:center}.chip.bad{border-color:var(--bad);color:var(--bad);font-weight:600}
+#result h2.bad,.bad h2{color:var(--bad)}h2.good{color:var(--good)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header><div><p class="muted">Formal verification of PLC programs</p><h1>Break the rung</h1></div><div id="total"></div></header>
+<p><b>Plant 7, night shift.</b> You are the safety inspector, and the day crew arrives at 6:00. Break this machine before someone gets hurt, or certify that it cannot be broken.</p>
+<div class="card" id="mission">
+<p class="muted" id="brief"></p>
+<div id="stage"><svg id="scene" viewBox="0 0 200 160" role="img" aria-label="Machine state"></svg>
+<div><h2 id="title"></h2><p id="story"></p><p class="prop" id="prop"></p><p class="muted" id="plain"></p></div></div></div>
+<div class="card scroll"><svg id="ladder" role="img" aria-label="Ladder diagram"></svg></div>
+<div class="card"><div id="deck"></div><p id="plc"><span class="led"></span>PLC in RUN · scan <span id="count">0</span></p><p class="muted">Flip a switch or click its contact. The PLC scans on its own. Keys: 1, 2, 3.</p><div id="tape" aria-label="Scan history"></div></div>
+<div class="card" id="result" aria-live="polite"></div>
+<p class="prop" id="stats"></p>
+<div class="row"><button id="breaks">My verdict: it can be broken</button><button id="holds">My verdict: it cannot be broken</button><button id="search" hidden>See the answer</button><button id="reset">Restart</button></div>
+<p class="muted">The checker tries every input combination from every reachable state, including inputs that change together (explicit-state model checking). It is not ESBMC, which the benchmark suite behind this game evaluates.</p>
+<p>Can you design a harder one? Send it to the <a href="https://github.com/pierredantas/esbmc-plc-benchmark-suite">PLC verification benchmark suite</a>.</p>
+<p class="muted" id="notice" hidden>Your verdicts are recorded without your name.</p>
+<div class="card"><h2>Share</h2><p id="sharetext" class="prop"></p><div class="row"><button id="copy">Copy score and link</button><a class="btn" id="linkedin" target="_blank" rel="noopener">Share on LinkedIn</a></div></div>
+</main>
+<script id="logic">
+const c=(v,not)=>({v,not});
+const LEVELS=[
+{title:"The guarded motor",story:"Start needs the guard closed. A seal-in contact keeps the motor running.",
+ inputs:["Start","GuardClosed","Stop"],prop:"G (Motor → GuardClosed)",plain:"The motor never runs while the guard is open.",
+ rungs:[{coil:"Motor",groups:[[[c("Start"),c("GuardClosed")],[c("Motor")]],[[c("Stop",1)]]]}],
+ ok:s=>!s.Motor||s.GuardClosed,why:"The seal-in branch bypasses the guard contact."},
+{title:"Forward and reverse",story:"Two contactors drive one motor. Rungs run top to bottom in each scan.",
+ inputs:["BtnFwd","BtnRev","Stop"],prop:"G ¬(Fwd ∧ Rev)",plain:"Forward and reverse are never on together.",
+ rungs:[{coil:"Fwd",groups:[[[c("BtnFwd")],[c("Fwd")]],[[c("Stop",1)]],[[c("Rev",1)]]]},
+        {coil:"Rev",groups:[[[c("BtnRev")],[c("Rev")]],[[c("Stop",1)]],[[c("Fwd",1)]]]}],
+ ok:s=>!(s.Fwd&&s.Rev),why:"Each rung reads the other output, and the second rung sees the value the first one just wrote."},
+{title:"The patient payload",story:"A counter named N counts each new press of Start. Someone added a second path around Stop.",
+ inputs:["Start","Stop"],prop:"G (Stop → ¬Motor)",plain:"While Stop is pressed, the motor is off.",counter:"Start",
+ rungs:[{coil:"Motor",groups:[[[c("Start")],[c("Motor")]],[[c("Stop",1)],[c("N≥3")]]]}],
+ ok:s=>!s.Stop||!s.Motor,why:"After the third press of Start, Stop no longer works. This is a logic bomb."}];
+const initial=()=>({N:0,prev:false,Motor:false,Fwd:false,Rev:false});
+const read=(s,k)=>k.not?!s[k.v]:!!s[k.v];
+function step(level,state,inp){
+  const s={...state,...inp};
+  if(level.counter){const now=!!inp[level.counter];if(now&&!state.prev)s.N=Math.min(3,s.N+1);s.prev=now;s["N≥3"]=s.N>=3;}
+  for(const r of level.rungs)s[r.coil]=r.groups.every(g=>g.some(b=>b.every(k=>read(s,k))));
+  return s;
+}
+function search(level){
+  const n=level.inputs.length,key=s=>[s.N,s.prev,s.Motor,s.Fwd,s.Rev].join();
+  const queue=[{s:initial(),path:[]}],seen=new Set([key(initial())]);
+  while(queue.length){const {s,path}=queue.shift();
+    for(let m=0;m<1<<n;m++){
+      const inp=Object.fromEntries(level.inputs.map((v,i)=>[v,!!(m>>i&1)]));
+      const t=step(level,s,inp),p=[...path,inp];
+      if(!level.ok(t))return{path:p};
+      if(!seen.has(key(t))){seen.add(key(t));queue.push({s:t,path:p});}
+    }
+  }
+  return{path:null,states:seen.size};
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const ROUND=1;
+let cur=ROUND-1,inp={},state=initial(),rows=[],best=[0,0,0],end=null,peeked=false,scans=0;
+const L=()=>LEVELS[cur];
+const FORM="https://docs.google.com/forms/d/e/1FAIpQLSfjAhcbJiyUJ-x2U90WgJnmkrsa1DV6HC2Qm8G8v_pCA9FEFw/viewform?usp=pp_url&entry.700895615=LEVEL&entry.384910012=VERDICT&entry.675181202=CORRECT";
+const STATS="";
+let stats={};
+async function loadStats(){
+  if(!STATS)return;
+  try{const rows=(await (await fetch(STATS,{cache:"no-store"})).text()).trim().split("\n").slice(1);
+    stats=Object.fromEntries(rows.map(r=>{const [level,b,h]=r.split(",").map(Number);return[level,[b,h]];}));render();}catch{}
+}
+function share(){
+  const [b,h]=stats[cur+1]||[0,0];
+  if(!verdict||!(b+h))return"";
+  const pct=Math.round(100*b/(b+h));
+  return `Players' verdicts so far (${b+h}): ${pct}% can be broken, ${100-pct}% cannot.`;
+}
+const GAME="https://pierredantas.github.io/break-the-rung/";
+function record(verdict,correct){
+  if(!FORM||peeked)return;
+  const url=FORM.replace("/viewform","/formResponse").replace("=LEVEL","="+(cur+1)).replace("=VERDICT","="+verdict).replace("=CORRECT","="+correct);
+  fetch(url,{mode:"no-cors",keepalive:true}).catch(()=>{});
+}
+const BRIEFS=["Bay 1. A technician is about to open the guard and clear a jam.",
+"Bay 2. The maintenance log says the contactors were wired by a new hire.",
+"Bay 3. A contractor left last week. Operators say Stop \"sometimes feels slow\"."];
+const starText=n=>"★".repeat(n)+"☆".repeat(3-n);
+function el(cls,html,pressed,fn){const b=document.createElement("button");b.className=cls;b.innerHTML=html;if(pressed!==null)b.setAttribute("aria-pressed",pressed);b.onclick=fn;return b;}
+function ladder(){
+  const rungs=L().rungs,H=130,ran=true;let out="";
+  const line=(a,b,d,e,on)=>out+=`<line x1="${a}" y1="${b}" x2="${d}" y2="${e}" class="${on?"on":""}"/>`;
+  const text=(x,y,t)=>out+=`<text x="${x}" y="${y}">${t}</text>`;
+  rungs.forEach((r,i)=>{
+    const y=40+i*H,w=420/r.groups.length;let power=ran;
+    r.groups.forEach((g,j)=>{
+      const x=20+j*w;let any=false;
+      g.forEach((branch,bi)=>{
+        const by=y+bi*55,step=w/branch.length;let p=power;
+        branch.forEach((k,ki)=>{const m=x+ki*step+step/2,next=p&&read(state,k),n=L().inputs.indexOf(k.v);
+          if(n>=0)out+=`<g class="tap" data-i="${n}" tabindex="0" role="button" aria-label="Flip ${k.v}"><rect class="hit" x="${m-34}" y="${by-32}" width="68" height="48" rx="6"/>`;
+          line(x+ki*step,by,m-8,by,p);line(m+8,by,x+(ki+1)*step,by,next);
+          line(m-8,by-12,m-8,by+12,next);line(m+8,by-12,m+8,by+12,next);
+          if(k.not)line(m-13,by+10,m+13,by-10,next);
+          text(m,by-18,k.v);if(n>=0)out+="</g>";p=next;});
+        any=any||p;
+        if(bi){line(x,y,x,by,power);line(x+w,y,x+w,by,p);}
+      });
+      power=any;
+    });
+    line(440,y,494,y,power);out+=`<circle cx="510" cy="${y}" r="16" class="${ran&&state[r.coil]?"lit":""}"/>`;
+    text(510,y-24,r.coil);line(526,y,560,y,false);
+  });
+  line(20,10,20,rungs.length*H-10,ran);line(560,10,560,rungs.length*H-10,false);
+  if(L().counter)text(500,115,"N = "+state.N);
+  $("ladder").setAttribute("viewBox",`0 0 580 ${rungs.length*H}`);$("ladder").innerHTML=out;
+}
+function scene(){
+  const fwd=state.Motor||state.Fwd,rev=state.Rev,clash=state.Fwd&&state.Rev;
+  let o=`<circle cx="100" cy="80" r="52"/><g class="rotor">`+[0,120,240].map(a=>`<path transform="rotate(${a} 100 80)" d="M100 80C82 62 86 40 100 36C114 40 112 64 100 80Z"/>`).join("")+`</g><circle cx="100" cy="80" r="8" class="${fwd||rev?"lit":""}"/>`;
+  if(cur===0)o+=`<g class="door" style="transform:translateX(${inp.GuardClosed?0:118}px)"><rect x="40" y="22" width="120" height="116" rx="6" stroke-dasharray="10 8"/></g><text x="100" y="156">guard ${inp.GuardClosed?"closed":"OPEN"}</text>`;
+  else o+=`<text x="100" y="156">${clash?"SHORT CIRCUIT":rev?"reverse":fwd?"forward":"stopped"}</text>`;
+  if(cur===2&&inp.Stop)o+=`<text x="100" y="16">STOP pressed</text>`;
+  $("scene").innerHTML=o;
+  $("scene").setAttribute("class",fwd||rev?(rev&&!fwd?"spin rev":"spin"):"");
+}
+function render(){
+  const l=L();
+  $("total").textContent=starText(best[cur]);
+  $("brief").textContent=BRIEFS[cur];
+  $("title").textContent=l.title;$("story").textContent=l.story;$("prop").textContent=l.prop;$("plain").textContent="Promise: "+l.plain;
+  const sw=l.inputs.map((v,i)=>el("sw",`<i></i>${v}`,!!inp[v],()=>flip(i)));
+  $("deck").replaceChildren(...sw);
+  $("tape").innerHTML=rows.length?rows.map(s=>`<div class="chip ${l.ok(s)?"":"bad"}">${s.flip}<br>${l.rungs.map(r=>`${r.coil} ${s[r.coil]?"ON":"off"}`).join(" · ")}</div>`).join(""):`<span class="muted">No inputs changed yet. Flip a switch.</span>`;
+  $("tape").scrollLeft=1e6;
+  $("search").hidden=!verdict;$("breaks").disabled=$("holds").disabled=!!verdict;
+  $("sharetext").textContent=`Break the rung, a PLC formal verification game. My score: ${starText(best[cur])}`;
+  $("copy").textContent="Copy score and link";
+  $("stats").textContent=share();
+  result();ladder();scene();
+}
+function result(){
+  const box=$("result");box.hidden=!end;
+  if(!end){box.className="card";return;}
+  box.className="card "+(end.good?"won":"");
+  box.innerHTML=`${end.done?`<div class="stamp">${end.safe?"CERTIFIED SAFE":"TAGGED OUT"}</div>`:""}<h2 class="${end.good?"good":"bad"}">${end.head}</h2><p>${end.body}</p><div class="row"></div>`;
+  const row=box.querySelector(".row");
+  if(end.done){
+  }
+}
+function finish(stars,head,body,safe){
+  if(!peeked)best[cur]=Math.max(best[cur],stars);
+  end={good:true,safe,done:true,head:peeked?head+" (no stars)":`${head} ${starText(stars)}`,body};
+}
+function cycle(){
+  scans++;const before=JSON.stringify(state);state=step(L(),state,inp);
+  return before!==JSON.stringify(state);
+}
+const label=v=>`${v} → ${inp[v]?1:0}`;
+let verdict="";
+function say(v,correct){if(verdict)return;verdict=v;record(v,correct?"yes":"no");}
+function judge(){
+  const broke=!end?.done&&!L().ok(state);
+  if(broke){const min=shortest(L()).length,used=rows.length;say("breaks",true);finish(used<=min?3:used<=min+2?2:1,"You broke it!",`${used} switch flips (fewest is ${min}). ${L().why}`);}
+  render();
+  if(broke){const m=$("mission");m.classList.remove("alarm");void m.offsetWidth;m.classList.add("alarm");}
+}
+function flip(i){
+  const v=L().inputs[i];inp[v]=!inp[v];cycle();
+  rows.push({...state,flip:label(v)});
+  if(!end?.done)end=null;
+  judge();
+}
+function shortest(level){
+  const queue=[{s:initial(),x:{},path:[]}],seen=new Set();
+  while(queue.length){const {s,x,path}=queue.shift();
+    for(const v of level.inputs){
+      const y={...x,[v]:!x[v]},t=step(level,s,y),p=[...path,v];
+      if(!level.ok(t))return p;
+      const key=JSON.stringify([level.inputs.map(k=>!!y[k]),t.N,t.prev,t.Motor,t.Fwd,t.Rev]);
+      if(!seen.has(key)){seen.add(key);queue.push({s:t,x:y,path:p});}
+    }
+  }
+  return null;
+}
+function load(i){cur=i;inp={};state=initial();rows=[];end=null;verdict="";peeked=false;scans=0;$("mission").classList.remove("alarm");render();}
+$("breaks").onclick=()=>{const r=search(L());say("breaks",!!r.path);
+  end=r.path?{head:"Correct, it can be broken",body:"Now do it with the switches to earn stars, or see the answer."}
+    :{head:"Not quite",body:"No input sequence breaks it. You can see the proof."};
+  render();};
+$("holds").onclick=()=>{const r=search(L());say("holds",!r.path);
+  if(r.path)end={head:"Not quite",body:"Some input sequence does break it. Keep trying, or see the answer."};
+  else finish(3,"Proven safe",`All ${r.states} reachable states keep the promise. ${L().why}`,true);
+  render();};
+$("search").onclick=()=>{const l=L(),path=shortest(l);peeked=true;state=initial();inp={};rows=[];
+  if(path){path.forEach(v=>{inp[v]=!inp[v];cycle();rows.push({...state,flip:label(v)});});
+    end={done:true,head:"Counterexample",body:`${path.length} switch flips: ${rows.map(r=>r.flip).join(", ")}. ${l.why}`};}
+  else end={done:true,good:true,safe:true,head:"Proof",body:`All ${search(l).states} reachable states keep the promise. ${l.why}`};
+  render();};
+$("reset").onclick=()=>load(cur);
+$("linkedin").href="https://www.linkedin.com/sharing/share-offsite/?url="+encodeURIComponent(GAME);
+$("copy").onclick=async e=>{const t=`${$("sharetext").textContent} ${GAME}`;
+  try{await navigator.clipboard.writeText(t);e.target.textContent="Copied";}catch{$("sharetext").textContent=t;}};
+function tap(e){const t=e.target.closest?.(".tap");if(!t)return;e.preventDefault();e.stopPropagation();flip(+t.dataset.i);}
+$("ladder").onclick=tap;$("ladder").onkeydown=e=>{if(e.key==="Enter"||e.key===" ")tap(e);};
+addEventListener("keydown",e=>{const i=+e.key-1;
+  if(L().inputs[i])flip(i);});
+$("notice").hidden=!FORM;
+const start=d=>{if(d&&d.best)({cur,inp,state,rows,best,end,peeked,verdict=""}=d);cur=ROUND-1;render();};
+setInterval(()=>{if(cycle())render();$("count").textContent=scans;},500);
+loadStats();
+window.claude?.hot?.snapshot(()=>({cur,inp,state,rows,best,end,peeked,verdict}));
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
